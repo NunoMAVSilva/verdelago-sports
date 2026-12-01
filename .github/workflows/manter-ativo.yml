@@ -1,0 +1,30 @@
+name: Manter o Supabase ativo
+
+# O plano grátis do Supabase pausa o projeto ao fim de 7 dias sem atividade (por exemplo na época baixa).
+# Todos os dias consulta a ocupação de hoje (a mesma função pública que a página dos hóspedes usa),
+# o que conta como atividade. Usa só a chave publishable, que é pública (está também em web/core.js).
+# Nota: o GitHub desliga os workflows agendados de um repositório público ao fim de 60 dias sem commits;
+# se isso acontecer, chega um email do GitHub e basta reativá-lo em Actions.
+
+on:
+  schedule:
+    - cron: '23 6 * * *'   # todos os dias às 06:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar a ocupação de hoje
+        env:
+          SB_URL: https://ncisfqhfxqumoadikupm.supabase.co
+          SB_KEY: sb_publishable_waNo5245APdUQsax_Kmyrg_fRj4lrMs
+        run: |
+          dia=$(TZ=Europe/Lisbon date +%F)
+          code=$(curl -sS -o resposta.json -w '%{http_code}' -X POST "$SB_URL/rest/v1/rpc/ocupacao" \
+            -H "apikey: $SB_KEY" -H "Content-Type: application/json" -d "{\"p_dia\":\"$dia\"}")
+          echo "HTTP $code"; head -c 300 resposta.json; echo
+          test "$code" = 200
