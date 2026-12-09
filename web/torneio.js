@@ -2,7 +2,7 @@
 // Vem da app "Torneios de Pádel Verdelago" (artefacto). O estado fica em torneios.dados;
 // nome, dias, hora de início e campos são os do torneio (que bloqueia os campos na grelha).
 // #/torneio/<id> (staff) · #/tv/torneio[/<id>] (público, via torneio_tv)
-import { sb, $, esc, hora, dataLonga, carregarBase, erroTexto, toast, confirmar, LOGO } from './core.js?v=30';
+import { sb, $, esc, hora, dataLonga, carregarBase, erroTexto, toast, confirmar, LOGO } from './core.js?v=31';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const LETRAS = 'ABCDEFGHIJKLMNOP';
@@ -470,7 +470,7 @@ function vQuadro() {
 /* ---------- ações (staff) ---------- */
 const ACTS = {
   async editarBloq() {
-    const { editarTorneio } = await import('./rececao.js?v=30');
+    const { editarTorneio } = await import('./rececao.js?v=31');
     editarTorneio(R, B, async () => { if (await carregar(R.id)) render(); });
   },
   async estenderBloq() {
@@ -611,7 +611,11 @@ function slidesTV() {
   const out = [], c = campeao();
   // fase de grupos acabada e eliminatórias ainda por gerar: a TV mostra só a classificação final
   const fimGrupos = T.grupos.length > 0 && !temKO() && faseGruposFeita();
-  if (c) out.push({ id: 'campeao', nome: 'Vencedores', html: `<div class="tvs-campeao"><span>Vencedores do torneio</span><b>${esc(nomeD(T, c))}</b></div>` });
+  if (c) {
+    out.push({ id: 'podio', nome: 'Pódio', html: tvPodio(c) });
+    // torneio terminado (final e 3.º/4.º lugar jogados): a TV fica só no pódio
+    if (T.jogos.filter(m => m.fase === 'ko' && !m.bye).every(jogado)) return out;
+  }
   else if (!fimGrupos) {
     const s = slotAtual();
     // uma ronda com todos os resultados não aparece como "a decorrer" (ex.: cronómetro esquecido)
@@ -634,6 +638,20 @@ function slidesTV() {
     if (p != null) out.push({ id: 'seguir', nome: 'A seguir', html: tvSeguir(p) });
   }
   return out.length ? out : [{ id: 'vazio', nome: '', html: '<p class="tvs-sub">Sem jogos marcados</p>' }];
+}
+// Pódio no fim do torneio: 1.º ao centro, 2.º à esquerda, 3.º à direita e o 4.º por baixo
+function tvPodio(c) {
+  const ko = T.jogos.filter(m => m.fase === 'ko'), fin = ko.find(m => m.nm === 1 && !m.terceiro), t3 = ko.find(m => m.terceiro);
+  const seg = fin ? vencido(fin) : null, ter = t3 ? vencedor(t3) : null, qua = t3 ? vencido(t3) : null;
+  const nomes = id => { const d = dupla(T, id); return d ? `${esc(d.j1)}<br>${esc(d.j2)}` : '<span class="tvp-pend">A decidir</span>'; };
+  const lugar = (n, id, txt) => `<div class="tvp-lugar tvp-l${n}"><div class="tvp-med">${n}</div><div class="tvp-nomes">${nomes(id)}</div><div class="tvp-bloco"><b>${n}.º</b><span>${txt}</span></div></div>`;
+  const pl = m => `${Math.max(m.ga, m.gb)}–${Math.min(m.ga, m.gb)}`; // vencedor primeiro
+  const res = [fin && jogado(fin) ? `Final <b>${pl(fin)}</b>` : '', t3 && jogado(t3) ? `3.º/4.º lugar <b>${pl(t3)}</b>` : ''].filter(Boolean);
+  return `<div class="tvp">
+    <div class="tvp-podio">${lugar(2, seg, 'Lugar')}${lugar(1, c, 'Vencedores')}${t3 ? lugar(3, ter, 'Lugar') : '<div></div>'}</div><div class="tvp-chao"></div>
+    <div class="tvp-baixo">${t3 ? `<div class="tvp-quarto"><i>4</i><div><small>4.º lugar</small>${qua ? esc(nomeD(T, qua)) : 'A decidir'}</div></div>` : '<div></div>'}
+      <div class="tvp-res">${res.map(x => `<span>${x}</span>`).join('')}</div></div>
+    <p class="tvp-pe">Parabéns a todos os participantes!</p></div>`;
 }
 // Letra adaptativa: o maior tamanho que cabe na largura (por coluna) e na altura (por linhas de texto).
 const fsTV = (vw, vh) => `--fs:min(${vw.toFixed(2)}vw,${vh.toFixed(2)}vh)`;
