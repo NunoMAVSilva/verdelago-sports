@@ -2,11 +2,11 @@
 // Vem da app "Torneios de Pádel Verdelago" (artefacto). O estado fica em torneios.dados;
 // nome, dias, hora de início e campos são os do torneio (que bloqueia os campos na grelha).
 // #/torneio/<id> (staff) · #/tv/torneio[/<id>] (público, via torneio_tv)
-import { sb, $, esc, hora, dataLonga, carregarBase, erroTexto, toast, confirmar, LOGO } from './core.js?v=29';
+import { sb, $, esc, hora, dataLonga, carregarBase, erroTexto, toast, confirmar, LOGO } from './core.js?v=30';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const LETRAS = 'ABCDEFGHIJKLMNOP';
-const DEF = () => ({ duracao: 12, troca: 3, pts: { v: 3, e: 1, d: 0 }, quadro: 'auto', duplas: [], individuais: [], grupos: [], jogos: [], relogio: null });
+const DEF = () => ({ duracao: 12, duracaoKO: null, troca: 3, pts: { v: 3, e: 1, d: 0 }, quadro: 'auto', duplas: [], individuais: [], grupos: [], jogos: [], relogio: null });
 
 /* ---------- estado ---------- */
 let B = null, R = null, T = null, app = null, aba = 'torneio', mostrarFeitos = false, timers = [];
@@ -20,14 +20,17 @@ function montar(row) {
   T = { ...d, nome: row.nome, data: row.data, inicio: String(row.hora_inicio || '09:00').slice(0, 5), fimBloq: String(row.hora_fim || '').slice(0, 5),
     campos: [...(row.espacos || [])].sort((a, b) => ordem(a) - ordem(b)) };
 }
-const dadosDe = t => ({ duracao: t.duracao, troca: t.troca, pts: t.pts, quadro: t.quadro, duplas: t.duplas, individuais: t.individuais, grupos: t.grupos, jogos: t.jogos, relogio: t.relogio });
+const dadosDe = t => ({ duracao: t.duracao, duracaoKO: t.duracaoKO ?? null, troca: t.troca, pts: t.pts, quadro: t.quadro, duplas: t.duplas, individuais: t.individuais, grupos: t.grupos, jogos: t.jogos, relogio: t.relogio });
 
 /* ---------- utilidades ---------- */
 function baralhar(a, r = Math.random) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const hm2min = s => { const [h, m] = String(s || '09:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
 const min2hm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
 const passo = t => (+t.duracao || 0) + (+t.troca || 0);
-const horaSlot = (t, s) => min2hm(hm2min(t.inicio) + s * passo(t));
+// Duração de uma ronda: os jogos das eliminatórias podem ser mais longos (duracaoKO)
+const durSlot = (t, s) => { const ko = t.jogos.some(m => m.slot === s && m.fase === 'ko'); return ko && +t.duracaoKO ? +t.duracaoKO : (+t.duracao || 0); };
+const inicioSlot = (t, s) => { let m = hm2min(t.inicio); for (let k = 0; k < s; k++) m += durSlot(t, k) + (+t.troca || 0); return m; };
+const horaSlot = (t, s) => min2hm(inicioSlot(t, s));
 const dupla = (t, id) => t.duplas.find(d => d.id === id);
 const nomeD = (t, id) => { const d = dupla(t, id); return d ? `${d.j1} / ${d.j2}` : '—'; };
 const jogo = id => T.jogos.find(m => m.id === id);
@@ -35,7 +38,7 @@ const forca = d => (+d.n1 || 4) + (+d.n2 || 4);
 const nomeCampo = id => B.espacos.find(e => e.id === id)?.nome || String(id);
 const ordCampo = id => { const i = T.campos.indexOf(id); return i < 0 ? 99 : i; };
 const porCampo = (a, b) => ordCampo(a.campo) - ordCampo(b.campo);
-const fimPrevisto = t => { const gj = t.jogos.filter(m => m.slot != null); if (!gj.length) return null; const last = Math.max(...gj.map(m => m.slot)); return hm2min(t.inicio) + (last + 1) * passo(t) - (+t.troca || 0); };
+const fimPrevisto = t => { const gj = t.jogos.filter(m => m.slot != null); if (!gj.length) return null; const last = Math.max(...gj.map(m => m.slot)); return inicioSlot(t, last) + durSlot(t, last); };
 
 /* ---------- grupos e calendário ---------- */
 function roundRobin(ids) {
@@ -135,8 +138,16 @@ function qualificados(t, size) {
 function seedOrder(n) { let o = [1]; while (o.length < n) { const m = o.length * 2 + 1; o = o.flatMap(x => [x, m - x]); } return o; }
 const NOME_RONDA = { 1: 'Final', 2: 'Meias-finais', 4: 'Quartos de final', 8: 'Oitavos de final', 16: '16 avos de final' };
 const COD_RONDA = { 1: 'F', 2: 'MF', 4: 'QF', 8: 'OF', 16: 'R' };
+// Nome de um conjunto de jogos das eliminatórias (uma ronda ou uma coluna do quadro)
+function nomeKO(js) {
+  const f = js.filter(m => !m.terceiro), t3 = js.some(m => m.terceiro);
+  if (!f.length) return t3 ? '3.º/4.º lugar' : 'Eliminatória';
+  const n = NOME_RONDA[f[0].nm] || 'Eliminatória';
+  return t3 && f[0].nm === 1 ? 'Final e 3.º/4.º lugar' : n;
+}
 function gerarKO(t) {
   let size = tamanhoQuadro(t);
+  const q4 = qualificados(t, Math.max(size, 4)); // os 3.º e 4.º para o jogo de 3.º/4.º lugar quando a final é direta
   let q = qualificados(t, size);
   size = Math.max(2, Math.min(size, pow2ceil(q.length))); q = q.slice(0, size);
   const ord = seedOrder(size), pares = [];
@@ -162,6 +173,12 @@ function gerarKO(t) {
       else { m.srcA = ant[2 * i].id; m.srcB = ant[2 * i + 1].id; }
       cur.push(m);
     }
+    // Jogo de 3.º/4.º lugar, ao mesmo tempo que a final: vencidos das meias-finais ou, com final direta, o 3.º contra o 4.º
+    if (nm === 1) {
+      const t3 = { id: uid(), fase: 'ko', ronda: r, nm: 1, idx: 1, terceiro: true, ga: null, gb: null, desempate: null, slot: null, campo: null };
+      if (r > 0) { t3.srcA = ant[0].id; t3.srcB = ant[1].id; cur.push(t3); }
+      else if (q4.length >= 4) { const [a, b] = [q4[2], q4[3]]; Object.assign(t3, { a: a.id, b: b.id, semA: `${a.pos}º ${a.grupo}`, semB: `${b.pos}º ${b.grupo}`, bye: false }); cur.push(t3); }
+    }
     const jog = cur.filter(m => !m.bye);
     for (let k = 0; k < jog.length; k += campos.length) { jog.slice(k, k + campos.length).forEach((m, j) => { m.slot = slot; m.campo = campos[j]; }); slot++; }
     t.jogos.push(...cur); ant = cur;
@@ -170,8 +187,9 @@ function gerarKO(t) {
 }
 function lado(m, s) {
   if (m.fase !== 'ko' || m.ronda === 0) return m[s] || null;
-  const src = T.jogos.find(x => x.id === m[s === 'a' ? 'srcA' : 'srcB']); return src ? vencedor(src) : null;
+  const src = T.jogos.find(x => x.id === m[s === 'a' ? 'srcA' : 'srcB']); return src ? (m.terceiro ? vencido(src) : vencedor(src)) : null;
 }
+function vencido(m) { const w = vencedor(m); if (!w || m.bye) return null; const [A, Bq] = equipas(m); return w === A ? Bq : A; }
 const equipas = m => [lado(m, 'a'), lado(m, 'b')];
 function vencedor(m) {
   const [A, Bq] = equipas(m);
@@ -180,14 +198,14 @@ function vencedor(m) {
   if (m.ga > m.gb) return A; if (m.gb > m.ga) return Bq;
   return m.desempate === 'a' ? A : m.desempate === 'b' ? Bq : null;
 }
-const codKO = m => COD_RONDA[m.nm] === 'F' ? 'Final' : (COD_RONDA[m.nm] || 'R') + (m.idx + 1);
+const codKO = m => m.terceiro ? '3.º/4.º' : COD_RONDA[m.nm] === 'F' ? 'Final' : (COD_RONDA[m.nm] || 'R') + (m.idx + 1);
 function pendente(m, s) {
-  if (m.fase === 'ko' && m.ronda > 0) { const src = T.jogos.find(x => x.id === m[s === 'a' ? 'srcA' : 'srcB']); return src ? 'Vencedor ' + codKO(src) : 'A definir'; }
+  if (m.fase === 'ko' && m.ronda > 0) { const src = T.jogos.find(x => x.id === m[s === 'a' ? 'srcA' : 'srcB']); return src ? (m.terceiro ? 'Vencido ' : 'Vencedor ') + codKO(src) : 'A definir'; }
   return 'A definir';
 }
 const faseGruposFeita = () => T.jogos.filter(m => m.fase === 'grupo').every(jogado);
 const temKO = () => T.jogos.some(m => m.fase === 'ko');
-function campeao() { const f = T.jogos.find(m => m.fase === 'ko' && m.nm === 1); return f ? vencedor(f) : null; }
+function campeao() { const f = T.jogos.find(m => m.fase === 'ko' && m.nm === 1 && !m.terceiro); return f ? vencedor(f) : null; }
 function slotAtual() {
   if (T.relogio) return T.relogio.slot;
   const p = T.jogos.filter(m => m.slot != null && !jogado(m)).map(m => m.slot); return p.length ? Math.min(...p) : null;
@@ -289,6 +307,7 @@ function vTorneio() {
   <section class="card stack"><h2>Regras</h2>
     <div class="fgrid">
       <label class="f" for="c-dur">Duração do jogo (min)<input type="number" min="5" max="60" id="c-dur" data-cfg="duracao" value="${T.duracao}"></label>
+      <label class="f" for="c-durko">Duração nas eliminatórias (min)<input type="number" min="5" max="60" id="c-durko" data-cfg="duracaoKO" value="${T.duracaoKO ?? ''}" placeholder="${T.duracao}"></label>
       <label class="f" for="c-troca">Troca entre jogos (min)<input type="number" min="0" max="30" id="c-troca" data-cfg="troca" value="${T.troca}"></label>
       <label class="f" for="c-pv">Pontos por vitória<input type="number" min="0" id="c-pv" data-cfg="pts.v" value="${T.pts.v}"></label>
       <label class="f" for="c-pe">Pontos por empate<input type="number" min="0" id="c-pe" data-cfg="pts.e" value="${T.pts.e}"></label>
@@ -397,7 +416,7 @@ const nomesFolga = s => folgas(T, s).map(id => `<b>${esc(nomeD(T, id))}</b>`).jo
 function destaqueFolgas() {
   const s = slotAtual(); if (s == null) return '';
   const p = proxSlot(s), lin = [];
-  const titulo = x => { const m = T.jogos.find(j => j.slot === x); return m && m.fase === 'ko' ? (NOME_RONDA[m.nm] || 'Eliminatória') : 'Ronda ' + (x + 1); };
+  const titulo = x => { const js = T.jogos.filter(j => j.slot === x); return js[0] && js[0].fase === 'ko' ? nomeKO(js) : 'Ronda ' + (x + 1); };
   const f1 = nomesFolga(s), f2 = p != null ? nomesFolga(p) : '';
   if (f1) lin.push(`<div><span class="muted">${titulo(s)} (agora) · folga${folgas(T, s).length > 1 ? 'm' : ''}:</span> ${f1}</div>`);
   if (f2) lin.push(`<div><span class="muted">${titulo(p)} (a seguir) · folga${folgas(T, p).length > 1 ? 'm' : ''}:</span> ${f2}</div>`);
@@ -415,7 +434,7 @@ function vJogos() {
     const js = ms.filter(m => m.slot === s).sort(porCampo);
     if (!mostrarFeitos && js.every(jogado)) { escondidas++; continue; }
     const ko = js[0].fase === 'ko';
-    html += `<section><div class="slothead"><h3>${ko ? esc(NOME_RONDA[js[0].nm] || 'Eliminatória') : 'Ronda ' + (s + 1)}<span>${horaSlot(T, s)}</span></h3>
+    html += `<section><div class="slothead"><h3>${ko ? esc(nomeKO(js)) : 'Ronda ' + (s + 1)}<span>${horaSlot(T, s)}</span></h3>
       ${relogioAtivo(s) ? '<span class="row"><b class="crono-grande" data-crono></b><button class="btn small on" data-act="pararRelogio">Parar cronómetro</button></span>' : `<button class="btn small ghost" data-act="relogio" data-slot="${s}">Iniciar cronómetro (${T.duracao} min)</button>`}</div>
       ${(f => f.length ? `<p class="folga"><span>Folga${f.length > 1 ? 'm' : ''}:</span> ${f.map(id => `<b>${esc(nomeD(T, id))}</b>`).join(' · ')}</p>` : '')(folgas(T, s))}
       <div class="jogos">${js.map(cardJogo).join('')}</div></section>`;
@@ -439,18 +458,19 @@ function vQuadro() {
   const ko = T.jogos.filter(m => m.fase === 'ko');
   const rondas = [...new Set(ko.map(m => m.ronda))].sort((a, b) => a - b);
   const c = campeao();
-  return `${c ? `<div class="campeao"><span class="eyebrow">Vencedores</span><b>${esc(nomeD(T, c))}</b></div>` : ''}
+  const t3 = ko.find(m => m.terceiro), fin = ko.find(m => m.nm === 1 && !m.terceiro), terc = t3 ? vencedor(t3) : null, seg = fin ? vencido(fin) : null;
+  return `${c ? `<div class="campeao"><span class="eyebrow">Vencedores</span><b>${esc(nomeD(T, c))}</b>${seg ? `<span class="small">2.º ${esc(nomeD(T, seg))}</span>` : ''}${terc ? ` · <span class="small">3.º ${esc(nomeD(T, terc))}</span>` : ''}</div>` : ''}
   <div class="row between"><h2>Quadro final</h2><button class="btn ghost small" data-act="refazerKO">Refazer quadro</button></div>
   <div class="bracket">${rondas.map(r => {
     const js = ko.filter(m => m.ronda === r).sort((a, b) => a.idx - b.idx);
-    return `<div class="bcol"><h3>${esc(NOME_RONDA[js[0].nm] || '')}</h3>${js.map(m => m.bye ? `<div class="bye">${esc(nomeD(T, m.a || m.b))} <span class="chip">${esc(m.semA || m.semB)}</span><br>Passa diretamente (isento)</div>` : cardJogo(m)).join('')}</div>`;
+    return `<div class="bcol"><h3>${esc(nomeKO(js))}</h3>${js.map(m => m.bye ? `<div class="bye">${esc(nomeD(T, m.a || m.b))} <span class="chip">${esc(m.semA || m.semB)}</span><br>Passa diretamente (isento)</div>` : cardJogo(m)).join('')}</div>`;
   }).join('')}</div>`;
 }
 
 /* ---------- ações (staff) ---------- */
 const ACTS = {
   async editarBloq() {
-    const { editarTorneio } = await import('./rececao.js?v=29');
+    const { editarTorneio } = await import('./rececao.js?v=30');
     editarTorneio(R, B, async () => { if (await carregar(R.id)) render(); });
   },
   async estenderBloq() {
@@ -522,7 +542,7 @@ const ACTS = {
     commit();
   },
   desempate(b) { const m = jogo(b.dataset.id); if (m) { m.desempate = b.dataset.lado; commit(); } },
-  relogio(b) { T.relogio = { slot: +b.dataset.slot, inicio: Date.now(), dur: (+T.duracao || 12) * 60 }; commit(); },
+  relogio(b) { T.relogio = { slot: +b.dataset.slot, inicio: Date.now(), dur: (durSlot(T, +b.dataset.slot) || 12) * 60 }; commit(); },
   pararRelogio() { T.relogio = null; commit(); },
   async gerarKO() {
     const falta = T.jogos.filter(m => m.fase === 'grupo' && !jogado(m)).length;
@@ -555,6 +575,7 @@ document.addEventListener('change', e => {
   const k = el.dataset.cfg; if (!k) return;
   if (k.startsWith('pts.')) T.pts[k.slice(4)] = +el.value || 0;
   else if (k === 'duracao' || k === 'troca') T[k] = Math.max(0, +el.value || 0);
+  else if (k === 'duracaoKO') T[k] = +el.value > 0 ? +el.value : null;
   else T[k] = el.value;
   commit();
 });
@@ -628,7 +649,7 @@ const par = id => { const d = dupla(T, id); return d ? `<span class="par"><span>
 function tvRonda(s) {
   const js = T.jogos.filter(m => m.slot === s);
   const ko = js[0] && js[0].fase === 'ko';
-  const titulo = ko ? (NOME_RONDA[js[0].nm] || 'Eliminatória') : 'Ronda ' + (s + 1);
+  const titulo = ko ? nomeKO(js) : 'Ronda ' + (s + 1);
   const nome = id => id ? par(id) : 'A definir';
   const usados = T.campos.filter(cn => js.some(x => x.campo === cn));
   const g = grelhaCartoes(usados.length);
@@ -642,7 +663,7 @@ function tvRonda(s) {
 function tvSeguir(p) {
   const nx = T.jogos.filter(m => m.slot === p).sort(porCampo);
   const ko = nx[0] && nx[0].fase === 'ko';
-  const titulo = ko ? (NOME_RONDA[nx[0].nm] || 'Eliminatória') : 'Ronda ' + (p + 1);
+  const titulo = ko ? nomeKO(nx) : 'Ronda ' + (p + 1);
   const n = (m, s, id) => id ? par(id) : esc(pendente(m, s));
   const cab = `<p class="tvs-sub">${titulo} · ${horaSlot(T, p)}</p>${tvFolgas(p)}`;
   // até 4 jogos: uma linha por jogo; mais: cartões em grelha (como a ronda atual), para caber no ecrã
@@ -658,7 +679,7 @@ function tvQuadro() {
   const rondas = [...new Set(ko.map(m => m.ronda))].sort((a, b) => a - b);
   return `<div class="tvs-quadro" style="grid-template-columns:repeat(${Math.max(1, rondas.length)},minmax(0,1fr))">${rondas.map(r => {
     const js = ko.filter(m => m.ronda === r).sort((a, b) => a.idx - b.idx);
-    return `<div class="tvs-painel"><p class="tvs-sub">${NOME_RONDA[js[0].nm] || ''}</p><div class="tvs-ko">${js.map(m => {
+    return `<div class="tvs-painel"><p class="tvs-sub">${nomeKO(js)}</p><div class="tvs-ko">${js.map(m => {
       const [A, Bq] = equipas(m), w = vencedor(m);
       const nm = (id, s) => id ? esc(nomeD(T, id)) : esc(pendente(m, s));
       return `<div><span class="${w && w === A ? 'w' : ''}">${nm(A, 'a')}</span><b>${m.ga ?? ''}${m.ga != null ? '–' : ''}${m.gb ?? ''}</b><span class="${w && w === Bq ? 'w' : ''}">${nm(Bq, 'b')}</span></div>`;
