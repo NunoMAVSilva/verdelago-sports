@@ -2,7 +2,7 @@
 // Vem da app "Torneios de Pádel Verdelago" (artefacto). O estado fica em torneios.dados;
 // nome, dias, hora de início e campos são os do torneio (que bloqueia os campos na grelha).
 // #/torneio/<id> (staff) · #/tv/torneio[/<id>] (público, via torneio_tv)
-import { sb, $, esc, hora, dataLonga, carregarBase, erroTexto, toast, confirmar, LOGO } from './core.js?v=28';
+import { sb, $, esc, hora, dataLonga, carregarBase, erroTexto, toast, confirmar, LOGO } from './core.js?v=29';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const LETRAS = 'ABCDEFGHIJKLMNOP';
@@ -114,6 +114,8 @@ function folgas(t, s) {
 }
 const pow2floor = n => { let s = 1; while (s * 2 <= n) s *= 2; return s; };
 const pow2ceil = n => { let s = 1; while (s < n) s *= 2; return s; };
+// quadro '0' = sem eliminatórias: só a fase de grupos (todos contra todos), a classificação final é a do grupo
+const semKO = t => String(t.quadro) === '0';
 function tamanhoQuadro(t) {
   const nq = t.duplas.length;
   const s = t.quadro === 'auto' ? Math.max(2, pow2floor(Math.max(2, t.grupos.length * 2))) : +t.quadro;
@@ -291,7 +293,7 @@ function vTorneio() {
       <label class="f" for="c-pv">Pontos por vitória<input type="number" min="0" id="c-pv" data-cfg="pts.v" value="${T.pts.v}"></label>
       <label class="f" for="c-pe">Pontos por empate<input type="number" min="0" id="c-pe" data-cfg="pts.e" value="${T.pts.e}"></label>
       <label class="f" for="c-pd">Pontos por derrota<input type="number" min="0" id="c-pd" data-cfg="pts.d" value="${T.pts.d}"></label>
-      <label class="f" for="c-quadro">Quadro de eliminatórias<select id="c-quadro" data-cfg="quadro">${[['auto', 'Automático'], ['2', 'Final direta (2)'], ['4', '4 duplas'], ['8', '8 duplas'], ['16', '16 duplas']].map(([v, l]) => `<option value="${v}" ${String(T.quadro) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f" for="c-quadro">Quadro de eliminatórias<select id="c-quadro" data-cfg="quadro">${[['auto', 'Automático'], ['0', 'Sem eliminatórias (só grupos)'], ['2', 'Final direta (2)'], ['4', '4 duplas'], ['8', '8 duplas'], ['16', '16 duplas']].map(([v, l]) => `<option value="${v}" ${String(T.quadro) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
     <p class="small muted">Jogos a tempo corrido: ganha quem tiver mais jogos quando o tempo acaba. Os horários atualizam-se sozinhos se mudar a hora de início, a duração ou a troca. Se mudar os campos, volte a gerar os grupos.</p>
   </section>`;
@@ -358,7 +360,7 @@ function prevGrupos(n) {
 function vGrupos() {
   const N = T.duplas.length, sug = Math.max(1, Math.round(N / 4));
   const n = T.grupos.length || sug;
-  const quals = new Set(T.grupos.length ? qualificados(T, tamanhoQuadro(T)).map(q => q.id) : []);
+  const quals = new Set(T.grupos.length && !semKO(T) ? qualificados(T, tamanhoQuadro(T)).map(q => q.id) : []);
   return `<section class="card stack"><h2>Gerar grupos</h2>
     <div class="row">
       <label class="f" for="n-grupos">N.º de grupos<input type="number" id="n-grupos" min="1" max="16" value="${n}" style="width:90px"></label>
@@ -369,7 +371,7 @@ function vGrupos() {
     <p class="small muted" style="margin:0">Sugestão: grupos de 4 (${sug} para ${N} duplas). Todos jogam contra todos no grupo; o calendário evita que uma dupla jogue duas rondas seguidas sempre que possível.</p>
   </section>
   ${T.grupos.length ? destaqueFolgas() : ''}
-  ${T.grupos.length ? `<p class="small muted" style="margin:0">A barra verde marca quem está, neste momento, nos lugares de apuramento para um quadro de ${tamanhoQuadro(T)}.</p>
+  ${T.grupos.length && !semKO(T) ? `<p class="small muted" style="margin:0">A barra verde marca quem está, neste momento, nos lugares de apuramento para um quadro de ${tamanhoQuadro(T)}.</p>
   <div class="grid2">${T.grupos.map(g => `<section class="card gcard stack"><h3>Grupo ${g.id}<span class="small muted">${T.jogos.filter(m => m.grupo === g.id && jogado(m)).length}/${T.jogos.filter(m => m.grupo === g.id).length} jogos</span></h3>${tabela(g, quals)}</section>`).join('')}</div>` : vazio('Ainda não há grupos.')}`;
 }
 
@@ -423,6 +425,7 @@ function vJogos() {
 }
 function vQuadro() {
   if (!T.grupos.length) return vazio('Primeiro gere os grupos.');
+  if (semKO(T)) return vazio('Este torneio não tem eliminatórias: a classificação final é a da fase de grupos (todos contra todos). Para as ter, mude "Quadro de eliminatórias" no separador Torneio.');
   const size = tamanhoQuadro(T);
   if (!temKO()) {
     const q = qualificados(T, size);
@@ -447,7 +450,7 @@ function vQuadro() {
 /* ---------- ações (staff) ---------- */
 const ACTS = {
   async editarBloq() {
-    const { editarTorneio } = await import('./rececao.js?v=28');
+    const { editarTorneio } = await import('./rececao.js?v=29');
     editarTorneio(R, B, async () => { if (await carregar(R.id)) render(); });
   },
   async estenderBloq() {
@@ -594,14 +597,14 @@ function slidesTV() {
     if (s != null && !T.jogos.filter(m => m.slot === s).every(jogado)) out.push({ id: 'ronda', nome: 'A decorrer', html: tvRonda(s) });
   }
   if (T.grupos.length && !(temKO() && faseGruposFeita())) {
-    const quals = new Set(qualificados(T, tamanhoQuadro(T)).map(q => q.id));
+    const quals = new Set(semKO(T) ? [] : qualificados(T, tamanhoQuadro(T)).map(q => q.id));
     // 2 grupos por ecrã, um por baixo do outro (toda a largura para os nomes); a letra cresce até encher a altura
     const linhasDe = gs => gs.reduce((t, g) => t + g.duplas.length + 2.6, 0);
     const porEcra = T.grupos.length > 1 && 72 / (linhasDe(T.grupos.slice(0, 2)) * 2) >= 2.6 ? 2 : 1; // 2 por ecrã se a letra ficar ≥ ~28 px
     for (let i = 0; i < T.grupos.length; i += porEcra) {
       const gs = T.grupos.slice(i, i + porEcra), linhas = linhasDe(gs);
       out.push({ id: 'class' + i, nome: (fimGrupos ? 'Classificação final' : 'Classificação') + (gs.length === T.grupos.length ? '' : ' · Grupo' + (gs.length > 1 ? 's ' : ' ') + gs.map(g => g.id).join(', ')),
-        html: (fimGrupos ? '<p class="tvs-folga">Fase de grupos terminada · a seguir: eliminatórias (passam os assinalados a verde)</p>' : '') + `<div class="tvs-grupos" style="grid-template-columns:minmax(0,1fr);${fsTV(3.2, 72 / (linhas * 2))}">${gs.map(g => `<div class="tvs-painel"><p class="tvs-sub">Grupo ${g.id}</p>${tabela(g, quals)}</div>`).join('')}</div>` });
+        html: (fimGrupos ? (semKO(T) ? '<p class="tvs-folga">Torneio terminado · classificação final</p>' : '<p class="tvs-folga">Fase de grupos terminada · a seguir: eliminatórias (passam os assinalados a verde)</p>') : '') + `<div class="tvs-grupos" style="grid-template-columns:minmax(0,1fr);${fsTV(3.2, 72 / (linhas * 2))}">${gs.map(g => `<div class="tvs-painel"><p class="tvs-sub">Grupo ${g.id}</p>${tabela(g, quals)}</div>`).join('')}</div>` });
     }
   }
   if (temKO()) out.push({ id: 'quadro', nome: 'Eliminatórias', html: tvQuadro() });
