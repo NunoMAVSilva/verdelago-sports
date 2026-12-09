@@ -1,10 +1,10 @@
 // Router: #/ (reservar) · #/r/<token> (reserva) · #/rececao · #/torneio/<id> · #/tv · #/tv/torneio[/<id>]
-import { paginaReservar, paginaReserva } from './hospede.js?v=29';
-import { paginaRececao } from './rececao.js?v=29';
-import { paginaTV, pararTV } from './tv.js?v=29';
-import { paginaTorneio, paginaTVTorneio, pararTorneio } from './torneio.js?v=29';
-import { pararAuto, ocupado } from './core.js?v=29';
-import { pararRececao } from './rececao.js?v=29';
+import { paginaReservar, paginaReserva } from './hospede.js?v=30';
+import { paginaRececao } from './rececao.js?v=30';
+import { paginaTV, pararTV } from './tv.js?v=30';
+import { paginaTorneio, paginaTVTorneio, pararTorneio } from './torneio.js?v=30';
+import { pararAuto, ocupado } from './core.js?v=30';
+import { pararRececao } from './rececao.js?v=30';
 
 const app = document.getElementById('app');
 // App instalada (Chrome/Edge no Mac, ecrã principal): a da receção abre no painel.
